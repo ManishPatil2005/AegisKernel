@@ -54,13 +54,14 @@ class AegisSecurityRuntime:
         caps = required_capabilities or []
 
         def decorator(func: Callable):
+            sig = inspect.signature(func)
+            tool_name = func.__name__
+
             @functools.wraps(func)
             def wrapper(*args, **kwargs):
-                sig = inspect.signature(func)
                 bound_args = sig.bind(*args, **kwargs)
                 bound_args.apply_defaults()
                 arg_dict = bound_args.arguments
-                tool_name = func.__name__
 
                 # 1. Capability Verification (CBAC)
                 for cap in caps:
