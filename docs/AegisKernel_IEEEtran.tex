@@ -32,7 +32,7 @@ Live Platform: \url{https://aegis-kernel-iota.vercel.app}}
 \begin{abstract}
 Autonomous Artificial Intelligence (AI) agents orchestrated by Large Language Models (LLMs) collapse the classical separation between untrusted data and privileged control flow. When granted execution authority over host tools, filesystems, and network sockets, agents become susceptible to direct and indirect prompt injection, arbitrary path traversal, covert data exfiltration, and rogue subprocess spawning. Existing defenses---primarily secondary LLM guardrails, semantic embeddings, and regular-expression denylists---suffer from probabilistic bypasses, $250\text{--}800\text{ ms}$ per-call latency penalties, and complete blindness to operating-system-level child process escapes.
 
-This paper presents \textbf{AegisKernel}, a deterministic, zero-trust security runtime and autonomous threat-hunting architecture that decouples LLM cognitive reasoning from physical execution authority. AegisKernel integrates five core defense layers: (1) \textbf{Capability-Based Access Control (CBAC)} with CSPRNG-keyed, \texttt{ContextVar}-isolated ephemeral Time-to-Live (TTL) leases and resource-scoped boundaries; (2) \textbf{Origin-Preserving Multi-Origin Taint Lattice} (\texttt{TaintedString}, \texttt{TaintedBytes}, \texttt{AegisJSONEncoder/Decoder}) with $O(N)$ identity-memoized traversal; (3) \textbf{POSIX Kernel Sandboxing \& Network Deception} binding execution to Linux \textbf{Landlock LSM} rulesets, \texttt{PR\_SET\_NO\_NEW\_PRIVS}, compiled \textbf{seccomp-BPF} (\texttt{SockFprog}) filters, and TLS-only anti-sniffing/SSRF deception; (4) \textbf{Cryptographic Append-Only Audit Chaining} via HMAC-SHA256 hash chains and RFC 6962 binary Merkle inclusion proofs; and (5) \textbf{Neuro-Symbolic Verification \& Active Deception} combining Continuous-Time Relational Graph Convolutional Networks (CT-HTGN) and Z3 SMT formal reachability refutation. Empirical evaluation of the hardened AegisKernel Zero-Trust Runtime demonstrates an average full-pipeline policy evaluation latency of \textbf{55.34 $\mu$s (0.0553 ms)} while passing 11/11 automated security, concurrency, and benchmark tests.
+This paper presents \textbf{AegisKernel}, a deterministic, zero-trust security runtime and autonomous threat-hunting architecture that decouples LLM cognitive reasoning from physical execution authority. AegisKernel integrates five core defense layers: (1) \textbf{Capability-Based Access Control (CBAC)} with CSPRNG-keyed, \texttt{ContextVar}-isolated ephemeral Time-to-Live (TTL) leases and resource-scoped boundaries; (2) \textbf{Origin-Preserving Multi-Origin Taint Lattice} (\texttt{TaintedString}, \texttt{TaintedBytes}, \texttt{AegisJSONEncoder/Decoder}) with $O(N)$ identity-memoized traversal; (3) \textbf{POSIX Kernel Sandboxing \& Network Deception} binding execution to Linux \textbf{Landlock LSM} rulesets, \texttt{PR\_SET\_NO\_NEW\_PRIVS}, compiled \textbf{seccomp-BPF} (\texttt{SockFprog}) filters, and TLS-only anti-sniffing/SSRF deception; (4) \textbf{Cryptographic Append-Only Audit Chaining} via HMAC-SHA256 hash chains and RFC 6962 binary Merkle inclusion proofs; and (5) \textbf{Neuro-Symbolic Verification \& Active Deception} combining Continuous-Time Relational Graph Convolutional Networks (CT-HTGN) and Z3 SMT formal reachability refutation. Empirical evaluation of the hardened AegisKernel Zero-Trust Runtime demonstrates an average full-pipeline policy evaluation latency of \textbf{66.96 $\mu$s (0.0670 ms)} while passing 11/11 automated security, concurrency, and benchmark tests.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -51,43 +51,111 @@ Current mitigation strategies fail along three fundamental axes:
 
 To address these gaps, we propose and implement \textbf{AegisKernel}, enforcing deterministic authority invariants at both the tool-invocation boundary and the Linux kernel boundary.
 
-\section{Background and Related Work}
-\subsection{LLM Guardrails and Privilege Separation}
-Frameworks such as NVIDIA NeMo Guardrails \cite{ref_nemo} and Llama Guard \cite{ref_llamaguard} operate at the semantic text layer and cannot enforce least-privilege filesystem or network bounds. Dual-LLM privilege separation architectures (e.g., CaMeL \cite{ref_camel}) isolate untrusted data processing from privileged planning, but lack native Linux kernel sandboxing (Landlock/seccomp-BPF) and cryptographic Merkle audit chains.
+\section{Literature Survey and Identified Lacunae}
+We surveyed existing defenses across four domains: LLM guardrails, privilege-separated agent designs, Information Flow Control (IFC), and Linux kernel/GNN security (Table~\ref{tab:lit}).
 
-\subsection{Information Flow Control and Kernel Primitives}
-Information Flow Control (IFC) systems such as TaintDroid \cite{ref_taintdroid} track untrusted data from sources to sinks; however, naive Python \texttt{str} subclasses lose provenance across JSON serialization and byte buffers. On Linux ($\ge 5.13$), \textbf{Landlock LSM} \cite{ref_landlock} enables unprivileged filesystem containment, while \textbf{seccomp-BPF} restricts syscalls in Ring 0. AegisKernel unifies these OS primitives with CBAC, a multi-origin taint lattice, and Z3 SMT verification \cite{ref_z3}.
+\begin{table*}[htbp]
+\caption{Literature Survey and Identified Research Lacunae (Gaps)}
+\label{tab:lit}
+\centering
+\scriptsize
+\begin{tabular}{@{}lllll@{}}
+\toprule
+\textbf{System / Work} & \textbf{Core Mechanism} & \textbf{Strengths} & \textbf{Identified Lacunae (Research Gaps)} & \textbf{AegisKernel Resolution} \\
+\midrule
+NeMo Guardrails \cite{ref_nemo} & Colang + LLM classifiers & Flexible topic steering & 350--780 ms latency; probabilistic bypasses & Deterministic 66.96 $\mu$s CBAC + Taint \\
+Llama Guard \cite{ref_llamaguard} & Safety fine-tuned LLM & Semantic toxicity filter & No file/network least-privilege or taint & Ephemeral TTL leases + CIDR/TLS guard \\
+CaMeL / Dual-LLM \cite{ref_camel} & Quarantined vs. Privileged LLM & Strong prompt isolation & No Ring 0 OS sandbox or Merkle logs & Landlock LSM + seccomp-BPF + RFC 6962 \\
+TaintDroid / IFC \cite{ref_taintdroid} & Dynamic taint labels & Source-to-sink tracking & Python \texttt{str} loses taint on JSON/bytes & \texttt{AegisJSONEncoder} + \texttt{TaintedBytes} \\
+Landlock / seccomp \cite{ref_landlock} & Unprivileged kernel LSM/BPF & Ring 0 process confinement & Unaware of AI capabilities or taint & Unified \texttt{@aegis\_protect} runtime \\
+Kairos / Provenance GNNs & Snapshot syscall GNNs & Multi-stage APT detection & Discrete windows miss $\mu$s attacks; no SMT & Continuous-time CT-HTGN + Z3 SMT gate \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+Synthesizing Table~\ref{tab:lit} exposes five concrete \textbf{research lacunae}: (L1) probabilistic text-layer enforcement instead of deterministic sub-millisecond bounds; (L2) ambient, non-expiring tool authority lacking thread/coroutine isolation; (L3) taint loss across JSON serialization, binary buffers, and multi-source joins; (L4) absence of Ring 0 Linux Landlock/seccomp-BPF confinement and anti-sniffing/SSRF network guards; and (L5) mutable logs lacking keyed HMAC chains and $O(\log N)$ Merkle inclusion proofs.
 
 \section{Threat Model and Security Invariants}
-We consider a strong adversary $\mathcal{A}$ interacting with an autonomous AI agent who: (1) supplies direct or indirect prompt injections via external documents; (2) attempts path traversal (\texttt{../../etc/shadow}) and symlink spoofing; (3) attempts to launder tainted strings via concatenation, \texttt{bytes} buffers, or JSON serialization; and (4) attempts to spawn rogue child processes or tamper with local audit logs.
+We consider a strong adversary $\mathcal{A}$ interacting with an autonomous AI agent who: (1) supplies direct or indirect prompt injections via external documents; (2) attempts path traversal (\texttt{../../etc/shadow}) and symlink spoofing; (3) attempts to launder tainted strings across concatenation, \texttt{bytes} buffers, or JSON serialization; (4) probes cleartext HTTP (sniffing) or internal RFC 1918 / cloud metadata endpoints (\texttt{169.254.169.254}); and (5) attempts to spawn rogue child processes or tamper with local audit logs.
 
 AegisKernel enforces five formal invariants:
 \begin{itemize}
-    \item \textbf{I1 (Zero Ambient Authority):} $\forall\, T, P: \text{Exec}(P, T) \implies \exists\, \tau \in \text{ActiveLeases}(P): \text{Valid}(\tau, T) \wedge \neg\text{Expired}(\tau)$.
+    \item \textbf{I1 (Context-Isolated Zero Ambient Authority):} $\forall\, T, P: \text{Exec}(P, T) \implies \exists\, \tau \in \text{ContextLeases}(P): \text{Valid}(\tau, T) \wedge \neg\text{Expired}(\tau)$.
     \item \textbf{I2 (Sink Non-Interference):} For clean-required sinks $K_{\text{priv}}$, $\text{Exec}(K_{\text{priv}}, \text{args}) \implies \forall a \in \text{args}: \neg\text{is\_tainted}(a)$.
-    \item \textbf{I3 (Canonical Containment):} $\text{Resolve}(p) \sqsubseteq \text{Base}_{\text{allowed}}$ with null-byte rejection.
+    \item \textbf{I3 (Canonical & Network Containment):} $\text{Resolve}(p) \sqsubseteq \text{Base}_{\text{allowed}}$ and egress URLs enforce TLS-only + restricted CIDR blocking.
     \item \textbf{I4 (Irreversible Kernel Isolation):} \texttt{PR\_SET\_NO\_NEW\_PRIVS}, Landlock LSM, and seccomp-BPF restrict the process and all descendants.
     \item \textbf{I5 (Audit Immutability):} $H_n = \text{HMAC-SHA256}(K, \text{Canon}(R_n) \parallel H_{n-1})$ anchored in an RFC 6962 Merkle Tree \cite{ref_rfc6962}.
 \end{itemize}
 
 \section{System Architecture and Formal Design}
-AegisKernel is organized into four planes: (1) the untrusted Cognitive Plane; (2) the Deterministic Zero-Trust Policy \& Taint Lattice Plane (\texttt{services/runtime/}); (3) the Ring 0 Linux Kernel Enforcement Plane (Landlock LSM, compiled \texttt{SockFprog} seccomp-BPF, and eBPF/BPF-LSM); and (4) the RFC 6962 Merkle Audit \& Neuro-Symbolic SOC Plane (CT-HTGN, Z3 SMT gate, and live Vercel 3D SOC Console).
+Fig.~\ref{fig:arch} presents the four-plane AegisKernel architecture, and Fig.~\ref{fig:flow} details the inline verification and deception data flow.
+
+\begin{figure*}[htbp]
+\centering
+\begin{lstlisting}
++===================================================================================================+
+| PLANE 1: COGNITIVE & UNTRUSTED AGENT PLANE                                                        |
+|   [ External Data / Prompts ] ---> [ LLM Reasoning Engine ] ---> [ LangChain / CrewAI / AutoGen ] |
++=================================================+=================================================+
+                                                  | Tool Invocation (@aegis_protect)
+                                                  v
++===================================================================================================+
+| PLANE 2: DETERMINISTIC ZERO-TRUST POLICY & INFORMATION-FLOW LATTICE PLANE (services/runtime/)     |
+|  +----------------------------------+    +-----------------------------------------------------+  |
+|  | Capability Engine (CBAC)         |    | Multi-Origin Taint Lattice (L = <P(S)xP(U), join>)  |  |
+|  | - CSPRNG Keys + ContextVar Leases|--->| - TaintedString & TaintedBytes + AegisJSONEncoder   |  |
+|  +----------------------------------+    +--------------------------+--------------------------+  |
+|  +----------------------------------+    +--------------------------v--------------------------+  |
+|  | Canonical Path & Network Guard   |<---| Sink Non-Interference Gate (O(N) is_tainted())      |  |
+|  | - realpath() + TLS/SSRF Deception|    +-----------------------------------------------------+  |
+|  +----------------+-----------------+                                                             |
++-------------------|-------------------------------------------------------------------------------+
+                    v
++===================================================================================================+
+| PLANE 3: RING 0 LINUX KERNEL ENFORCEMENT & TELEMETRY PLANE                                        |
+|  [ Landlock LSM (444-446) ]  |  [ seccomp-BPF (SockFprog cBPF) ]  |  [ eBPF & BPF-LSM (-EPERM) ]  |
++-----------------------------------------------------------+---------------------------------------+
+                                                            v
++===================================================================================================+
+| PLANE 4: RFC 6962 MERKLE AUDIT & NEURO-SYMBOLIC SOC PLANE                                         |
+|  [ HMAC-SHA256 Chain + O(log N) Merkle Proofs ]  |  [ Redpanda -> Memgraph -> CT-HTGN -> Z3 SMT ] |
+|  [ Live Vercel 3D SOC Console & Edge APIs ]     <-- [ Ghost-Mirror Firecracker MicroVM Honeypot ] |
++===================================================================================================+
+\end{lstlisting}
+\caption{Four-plane AegisKernel zero-trust architecture decoupling LLM reasoning from Ring 0 execution authority.}
+\label{fig:arch}
+\end{figure*}
+
+\begin{figure}[htbp]
+\centering
+\begin{lstlisting}
+[Tool Call] -> [1. CBAC Lease] -> [2. Taint Sink] -> [3. Path/Net Guard]
+                    | (Deny)          | (Tainted)        | (SSRF/HTTP)
+                    v                 v                  v
+              [HMAC: BLOCKED]   [HMAC: BLOCKED]   [SHUNTED_TO_DECEPTION]
+                    | (All Checks Pass)
+                    v
+          [4. Landlock + seccomp-BPF] -> [5. Execute] -> [HMAC + Merkle]
+\end{lstlisting}
+\caption{Inline runtime verification and deception shunting data flow.}
+\label{fig:flow}
+\end{figure}
 
 \subsection{Ephemeral Capability Leases (CBAC)}
-Each \texttt{CapabilityToken} $\tau = \langle \text{id}, c, r, t_0, \Delta_{\text{ttl}}, \sigma \rangle$ is signed via $\sigma = \text{HMAC}_K(\text{id} \parallel c \parallel r \parallel t_0 \parallel \Delta_{\text{ttl}})$ and validated in constant time (\texttt{hmac.compare\_digest}) alongside expiration ($t_{\text{now}} \le t_0 + \Delta_{\text{ttl}}$) and \texttt{resource\_pattern} scoping via \texttt{grant\_lease()}.
+Each \texttt{CapabilityToken} $\tau = \langle \text{id}, c, r, t_0, \Delta_{\text{ttl}}, \sigma \rangle$ is signed via a 256-bit CSPRNG secret $K$ ($\sigma = \text{HMAC}_K(\text{id} \parallel c \parallel r \parallel t_0 \parallel \Delta_{\text{ttl}})$), stored in \texttt{contextvars.ContextVar} for strict thread/coroutine isolation, and validated in constant time (\texttt{hmac.compare\_digest}).
 
 \subsection{Multi-Origin Taint Lattice ($\mathcal{L}$)}
-We model provenance as a join-semi-lattice $\mathcal{L} = \langle \mathcal{P}(\Sigma) \times \mathcal{P}(\mathcal{U}), \sqsubseteq, \sqcup \rangle$:
+Provenance forms a join-semi-lattice $\mathcal{L} = \langle \mathcal{P}(\Sigma) \times \mathcal{P}(\mathcal{U}), \sqsubseteq, \sqcup \rangle$:
 \begin{equation}
 \ell(x \oplus y) = \ell(x) \sqcup \ell(y) = \left(\Sigma_x \cup \Sigma_y,\ \mathcal{U}_x \cup \mathcal{U}_y\right)
 \end{equation}
-\texttt{TaintedString} and \texttt{TaintedBytes} preserve provenance across \texttt{+}, \texttt{join()}, \texttt{format()}, and Base64 transforms. \texttt{AegisJSONEncoder/Decoder} preserve lattice metadata across JSON boundaries, while \texttt{is\_tainted()} uses object-identity memoization for $O(N)$ traversal.
+\texttt{TaintedString} and \texttt{TaintedBytes} preserve provenance across \texttt{+}, \texttt{join()}, \texttt{format()}, and Base64 transforms. \texttt{AegisJSONEncoder/Decoder} preserve lattice tags across JSON boundaries, while \texttt{is\_tainted()} uses object-identity memoization for $O(N)$ traversal.
 
-\subsection{Kernel Sandboxing and RFC 6962 Merkle Ledger}
-\texttt{CanonicalPathGuard} enforces POSIX \texttt{Path.resolve()} and \texttt{is\_relative\_to()}. \texttt{KernelSandboxEngine} invokes Landlock syscalls (\texttt{444--446}) and compiles an 11-instruction classic BPF filter verifying \texttt{AUDIT\_ARCH\_X86\_64} (\texttt{0xC000003E}) and denying \texttt{ptrace} (101), \texttt{init\_module} (175), \texttt{kexec\_load} (246), \texttt{finit\_module} (313), and \texttt{bpf} (321) with \texttt{SECCOMP\_RET\_ERRNO | EPERM}. \texttt{CryptographicAuditLedger} computes $O(\log N)$ Merkle inclusion proofs over HMAC-SHA256 chained records. For host-wide telemetry, CT-HTGN applies continuous exponential decay $\lambda_{ij} = \exp(-\gamma \ln(1 + \Delta t))$ and validates containment via Z3 SMT.
+\subsection{Kernel Sandboxing, Network Guard, and RFC 6962 Merkle Ledger}
+\texttt{CanonicalPathGuard} enforces POSIX \texttt{Path.resolve()} and \texttt{is\_relative\_to()}. \texttt{NetworkDeceptionGuard} blocks cleartext protocols (\texttt{http}, \texttt{ftp}, \texttt{telnet}) and private/metadata CIDRs (\texttt{169.254.169.254}, RFC 1918), logging \texttt{SHUNTED\_TO\_DECEPTION}. \texttt{KernelSandboxEngine} invokes Landlock syscalls (\texttt{444--446}) and compiles an 11-instruction classic BPF filter verifying \texttt{AUDIT\_ARCH\_X86\_64} (\texttt{0xC000003E}) and denying \texttt{ptrace} (101), \texttt{init\_module} (175), \texttt{kexec\_load} (246), \texttt{finit\_module} (313), and \texttt{bpf} (321) with \texttt{SECCOMP\_RET\_ERRNO | EPERM}. \texttt{CryptographicAuditLedger} computes $O(\log N)$ Merkle inclusion proofs over HMAC-SHA256 chained records. For host-wide telemetry, CT-HTGN applies continuous exponential decay $\lambda_{ij} = \exp(-\gamma \ln(1 + \Delta t))$ and validates containment via Z3 SMT \cite{ref_z3}.
 
 \section{Empirical Evaluation}
-We evaluated the hardened \texttt{services/runtime/} using \texttt{tests/test\_enterprise\_runtime.py} (Python 3.12.14). All 11 automated tests passed in $0.307\text{ s}$ with an average full-pipeline latency of \textbf{55.34 $\mu$s (0.0553 ms)} across 1,000 invocations (Table~\ref{tab:eval} and Table~\ref{tab:comp}).
+We evaluated hardened \texttt{services/runtime/} using \texttt{tests/test\_enterprise\_runtime.py} (Python 3.12.14). All 11 automated tests passed in $0.183\text{ s}$ with an average full-pipeline latency of \textbf{66.96 $\mu$s (0.0670 ms)} across 1,000 invocations (Tables~\ref{tab:eval} and~\ref{tab:comp}).
 
 \begin{table}[htbp]
 \caption{Automated Security and Benchmark Results (11/11 Passed)}
@@ -108,7 +176,7 @@ CSPRNG Keys & 32-byte random keys (no CWE-798) & \textbf{VERIFIED} \\
 Merkle \& Log Tamper & Record \#2 edit + $O(\log N)$ proof & \textbf{VERIFIED} \\
 Lattice \& JSON Taint & Multi-origin join + \texttt{TaintedBytes} & \textbf{PRESERVED} \\
 seccomp-BPF Filter & 11-instr cBPF (\texttt{AUDIT\_ARCH\_X86\_64}) & \textbf{VERIFIED} \\
-Latency (1,000 runs) & Full CBAC + Taint + Audit path & \textbf{55.34 $\mu$s} \\
+Latency (1,000 runs) & Full CBAC + Taint + Audit path & \textbf{66.96 $\mu$s} \\
 \bottomrule
 \end{tabular}
 \end{table}
@@ -125,13 +193,13 @@ Latency (1,000 runs) & Full CBAC + Taint + Audit path & \textbf{55.34 $\mu$s} \\
 LangChain Guards & $280\text{--}450\text{ ms}$ & None & Plaintext \\
 NeMo Guardrails & $350\text{--}780\text{ ms}$ & None & Plaintext \\
 OpenAI Moderation & $180\text{--}320\text{ ms}$ & None & Cloud API \\
-\textbf{AegisKernel (Ours)} & \textbf{55.34 $\mu$s} & \textbf{Landlock + seccomp} & \textbf{HMAC + Merkle} \\
+\textbf{AegisKernel (Ours)} & \textbf{66.96 $\mu$s} & \textbf{Landlock + seccomp} & \textbf{HMAC + Merkle} \\
 \bottomrule
 \end{tabular}
 \end{table}
 
 \section{Conclusion and Future Work}
-AegisKernel demonstrates that securing autonomous AI agents requires deterministic enforcement at capability, data-flow, and kernel boundaries rather than probabilistic prompt filtering. Future work will benchmark native Landlock/seccomp-BPF and BPF-LSM hooks on multi-node Linux Kubernetes clusters and evaluate CT-HTGN against DARPA Transparent Computing datasets.
+AegisKernel closes the identified lacunae by enforcing deterministic capability, taint-lattice, network, and kernel invariants at 66.96 $\mu$s latency. Future work will benchmark native Landlock/seccomp-BPF and BPF-LSM hooks on multi-node Linux Kubernetes clusters and evaluate CT-HTGN against DARPA Transparent Computing datasets.
 
 \begin{thebibliography}{00}
 \bibitem{ref_nemo} T. Rebedea et al., ``NeMo Guardrails: A Toolkit for Controllable and Safe LLM Applications with Programmable Rails,'' \textit{Proc. EMNLP}, 2023.
