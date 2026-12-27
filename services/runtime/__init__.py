@@ -16,6 +16,7 @@ from .deep_taint import (
 )
 from .audit_ledger import CryptographicAuditLedger, AuditRecord
 from .kernel_sandbox import KernelSandboxEngine, build_seccomp_bpf_program
+from .network_guard import NetworkDeceptionGuard, NetworkSecurityViolation
 from .runtime import AegisSecurityRuntime, TaintViolationException, default_runtime, aegis_protect, grant_lease
 
 __all__ = [
@@ -37,6 +38,8 @@ __all__ = [
     "AuditRecord",
     "KernelSandboxEngine",
     "build_seccomp_bpf_program",
+    "NetworkDeceptionGuard",
+    "NetworkSecurityViolation",
     "AegisSecurityRuntime",
     "TaintViolationException",
     "default_runtime",

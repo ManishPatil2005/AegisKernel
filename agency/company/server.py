@@ -11,6 +11,8 @@ and streams real-time telemetry to the web dashboard.
 import os
 import sys
 import glob
+import hmac
+import secrets
 import time
 import asyncio
 import json
@@ -39,17 +41,20 @@ company_state = {
 }
 
 # API Security Gateway & Bearer Token Authentication (ENG-P0-02)
-AEGIS_API_TOKEN = os.environ.get("AEGIS_API_TOKEN", "aegis-sec-token-2026")
+AEGIS_API_TOKEN = os.environ.get("AEGIS_API_TOKEN") or secrets.token_urlsafe(32)
 
 def is_request_authorized(req: Request) -> bool:
-    """Verifies API Bearer token for mutating control plane requests."""
+    """Verifies API Bearer token in constant time for mutating control plane requests."""
     client_ip = req.client.host if req.client else "127.0.0.1"
+    forwarded_for = req.headers.get("X-Forwarded-For", "").strip()
     token = req.headers.get("X-Aegis-Token") or req.headers.get("Authorization", "").replace("Bearer ", "").strip()
-    
-    # Loopback requests without token permitted in dev; external requests strictly require token
-    if client_ip in ("127.0.0.1", "localhost", "::1") and (not token or token == AEGIS_API_TOKEN):
+
+    # Only allow unauthenticated loopback in local direct dev (never when proxied via X-Forwarded-For)
+    if not forwarded_for and client_ip in ("127.0.0.1", "localhost", "::1") and not token:
         return True
-    return token == AEGIS_API_TOKEN
+    if not token:
+        return False
+    return hmac.compare_digest(token, AEGIS_API_TOKEN)
 
 # Live Workload Schedule: "Who is Working on What and When"
 live_workload_schedule = [

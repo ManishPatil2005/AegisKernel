@@ -2,12 +2,11 @@
 AegisKernel: Capability-Based Access Control (CBAC) Engine
 ==========================================================
 Eliminates static, ambient permissions by enforcing fine-grained,
-unforgeable, ephemeral capability leases:
+unforgeable, context-isolated ephemeral capability leases:
 - Default-deny architecture (zero ambient permissions).
-- Cryptographically signed tokens with expiration TTLs.
-- Dynamic leasing context managers:
-    with engine.grant_lease(CapabilityType.NETWORK_OUTBOUND, ttl_seconds=15, resource="api.stripe.com"):
-        agent.execute_payment_tool()
+- CSPRNG-generated 256-bit signing key when AEGIS_CBAC_KEY is unset (no hardcoded secrets).
+- contextvars.ContextVar lease isolation preventing cross-thread / async TOCTOU leaks.
+- Constant-time HMAC-SHA256 verification and strict resource_pattern scoping.
 """
 
 import os
@@ -15,10 +14,13 @@ import time
 import uuid
 import hmac
 import hashlib
-from enum import Enum, auto
+import secrets
+import contextvars
+from enum import Enum
 from dataclasses import dataclass
-from typing import Optional, Set, Dict, Any, List
+from typing import Optional, Dict, List
 from contextlib import contextmanager
+
 
 class CapabilityType(Enum):
     FILE_READ = "FILE_READ"
@@ -28,15 +30,17 @@ class CapabilityType(Enum):
     DATABASE_MODIFY = "DATABASE_MODIFY"
     ENVIRONMENT_ACCESS = "ENVIRONMENT_ACCESS"
 
+
 class CapabilityUnauthorizedException(PermissionError):
     """Raised when an agent attempts an action without a valid capability lease."""
     pass
+
 
 @dataclass(frozen=True)
 class CapabilityToken:
     token_id: str
     capability: CapabilityType
-    resource_pattern: str   # Glob or hostname/CIDR
+    resource_pattern: str
     granted_at: float
     ttl_seconds: float
     signature: str
@@ -47,21 +51,37 @@ class CapabilityToken:
     def is_resource_authorized(self, target_resource: str) -> bool:
         if self.resource_pattern == "*" or self.resource_pattern == target_resource:
             return True
-        # Prefix matching
         if self.resource_pattern.endswith("*") and target_resource.startswith(self.resource_pattern[:-1]):
             return True
         return False
 
+
 class CapabilityEngine:
     """
-    Manages generation, signing, leasing, and verification of ephemeral capability tokens.
+    Manages generation, signing, context-isolated leasing, and verification
+    of ephemeral capability tokens.
     """
     def __init__(self, signing_secret: Optional[bytes] = None):
-        self._secret = signing_secret or os.environ.get("AEGIS_CBAC_KEY", "cbac-root-secret-key-2026").encode("utf-8")
-        # Thread/context-local active lease stack
-        self._active_leases: Dict[CapabilityType, List[CapabilityToken]] = {
-            cap: [] for cap in CapabilityType
-        }
+        env_secret = os.environ.get("AEGIS_CBAC_KEY")
+        if signing_secret is not None:
+            self._secret = signing_secret
+        elif env_secret:
+            self._secret = env_secret.encode("utf-8")
+        else:
+            # Ephemeral 256-bit CSPRNG secret per engine instance (eliminates CWE-798)
+            self._secret = secrets.token_bytes(32)
+
+        # Context-isolated active leases (thread-safe and async-coroutine-safe)
+        self._leases_var: contextvars.ContextVar[Optional[Dict[CapabilityType, List[CapabilityToken]]]] = (
+            contextvars.ContextVar(f"aegis_cbac_leases_{id(self)}", default=None)
+        )
+
+    def _get_context_leases(self) -> Dict[CapabilityType, List[CapabilityToken]]:
+        leases = self._leases_var.get()
+        if leases is None:
+            leases = {cap: [] for cap in CapabilityType}
+            self._leases_var.set(leases)
+        return leases
 
     def _sign_token(self, token_id: str, cap: CapabilityType, resource: str, granted_at: float, ttl: float) -> str:
         payload = f"{token_id}|{cap.value}|{resource}|{granted_at}|{ttl}".encode("utf-8")
@@ -78,17 +98,17 @@ class CapabilityEngine:
             resource_pattern=resource_pattern,
             granted_at=now,
             ttl_seconds=ttl_seconds,
-            signature=sig
+            signature=sig,
         )
 
     def verify_token(self, token: CapabilityToken) -> bool:
-        """Verifies signature authenticity and expiration."""
+        """Verifies signature authenticity in constant time and checks TTL expiration."""
         expected_sig = self._sign_token(
             token.token_id,
             token.capability,
             token.resource_pattern,
             token.granted_at,
-            token.ttl_seconds
+            token.ttl_seconds,
         )
         if not hmac.compare_digest(token.signature, expected_sig):
             return False
@@ -98,11 +118,12 @@ class CapabilityEngine:
 
     def check_authorization(self, capability: CapabilityType, target_resource: str = "*") -> bool:
         """
-        Validates if an active, unexpired lease exists for the requested capability
-        and resource scope.
+        Validates if an active, unexpired lease exists in the current execution
+        context for the requested capability and resource scope.
         """
-        active_list = self._active_leases.get(capability, [])
-        valid_leases = []
+        leases = self._get_context_leases()
+        active_list = leases.get(capability, [])
+        valid_leases: List[CapabilityToken] = []
         authorized = False
 
         for tok in active_list:
@@ -112,19 +133,20 @@ class CapabilityEngine:
             elif not tok.is_expired():
                 valid_leases.append(tok)
 
-        # Prune expired tokens
-        self._active_leases[capability] = valid_leases
+        leases[capability] = valid_leases
         return authorized
 
     @contextmanager
     def grant_lease(self, capability: CapabilityType, ttl_seconds: float = 30.0, resource_pattern: str = "*"):
         """
-        Context manager providing ephemeral capability leases with automatic revocation on exit.
+        Context manager providing context-isolated ephemeral capability leases
+        with automatic revocation on exit.
         """
+        leases = self._get_context_leases()
         token = self.issue_token(capability, ttl_seconds, resource_pattern)
-        self._active_leases[capability].append(token)
+        leases[capability].append(token)
         try:
             yield token
         finally:
-            if token in self._active_leases[capability]:
-                self._active_leases[capability].remove(token)
+            if token in leases[capability]:
+                leases[capability].remove(token)

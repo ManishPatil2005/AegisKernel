@@ -7,8 +7,8 @@ Implements tamper-evident hash chaining AND RFC 6962 binary Merkle Tree proofs:
     MerkleLeaf(x)  = SHA256(0x00 || x)
     MerkleNode(l,r)= SHA256(0x01 || l || r)
 
-Provides O(log N) inclusion proofs for external SIEM/auditor verification and
-O(N) full hash-chain integrity checks.
+Uses a 256-bit CSPRNG secret key when AEGIS_HMAC_MASTER_KEY is unset (no
+hardcoded fallback secrets) and propagates persistence I/O errors explicitly.
 """
 
 import os
@@ -16,6 +16,7 @@ import time
 import json
 import hmac
 import hashlib
+import secrets
 from typing import List, Dict, Any, Optional, Tuple
 from dataclasses import dataclass, asdict
 
@@ -26,11 +27,11 @@ GENESIS_HASH = "0000000000000000000000000000000000000000000000000000000000000000
 class AuditRecord:
     index: int
     timestamp: float
-    event_type: str        # TOOL_CALL, POLICY_DENY, CAPABILITY_GRANT, TAINT_VIOLATION
+    event_type: str        # TOOL_CALL, POLICY_DENY, CAPABILITY_GRANT, TAINT_VIOLATION, NETWORK_VIOLATION
     tool_name: str
     principal_id: str
     parameters_digest: str
-    action_verdict: str    # ALLOWED, BLOCKED, SHUNTED
+    action_verdict: str    # ALLOWED, BLOCKED, SHUNTED_TO_DECEPTION
     details: Dict[str, Any]
     prev_hash: str
     record_hash: str
@@ -51,12 +52,13 @@ class CryptographicAuditLedger:
     """
     def __init__(self, master_key: Optional[bytes] = None, log_file: Optional[str] = None):
         env_key = os.environ.get("AEGIS_HMAC_MASTER_KEY")
-        if master_key:
+        if master_key is not None:
             self._key = master_key
         elif env_key:
             self._key = env_key.encode("utf-8")
         else:
-            self._key = b"aegis-enterprise-hmac-master-key-2026-root-secret"
+            # Ephemeral 256-bit CSPRNG secret (eliminates CWE-798 hardcoded key)
+            self._key = secrets.token_bytes(32)
 
         self.records: List[AuditRecord] = []
         self.last_hash: str = GENESIS_HASH
@@ -202,8 +204,5 @@ class CryptographicAuditLedger:
         return hmac.compare_digest(current.hex(), merkle_root)
 
     def _persist_record(self, record: AuditRecord):
-        try:
-            with open(self.log_file, "a", encoding="utf-8") as f:
-                f.write(json.dumps(asdict(record)) + "\n")
-        except Exception:
-            pass
+        with open(self.log_file, "a", encoding="utf-8") as f:
+            f.write(json.dumps(asdict(record)) + "\n")
