@@ -38,6 +38,7 @@ from services.runtime import (
     is_tainted,
     TaintViolationException,
     build_seccomp_bpf_program,
+    wrap_agent_tool,
 )
 
 
@@ -212,6 +213,22 @@ class TestEnterpriseSecurityRuntime(unittest.TestCase):
         program = build_seccomp_bpf_program()
         self.assertEqual(len(program), 11)
         self.assertEqual(program[1].k, 0xC000003E)
+
+    def test_agent_tool_wrapper_integration(self):
+        def raw_langchain_tool(url: str):
+            return f"OK:{url}"
+
+        protected = wrap_agent_tool(
+            raw_langchain_tool,
+            required_capabilities=[CapabilityType.NETWORK_OUTBOUND],
+            url_param="url",
+            runtime=self.runtime,
+        )
+        with self.assertRaises(CapabilityUnauthorizedException):
+            protected("https://api.stripe.com/v1/charges")
+
+        with self.runtime.capability_engine.grant_lease(CapabilityType.NETWORK_OUTBOUND):
+            self.assertEqual(protected("https://api.stripe.com/v1/charges"), "OK:https://api.stripe.com/v1/charges")
 
     def test_microsecond_latency_benchmark(self):
         @self.runtime.protect(required_capabilities=[CapabilityType.FILE_READ])

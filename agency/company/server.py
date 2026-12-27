@@ -700,5 +700,34 @@ async def get_agents_history():
         })
     return JSONResponse({"error": "Agent history ledger not found"}, status_code=404)
 
+@app.get("/healthz")
+async def healthz():
+    """Kubernetes / Render liveness probe endpoint."""
+    return JSONResponse({
+        "status": "ok",
+        "service": "aegis-control-plane",
+        "uptime_sec": round(time.time() - company_state["start_time"], 2),
+    })
+
+
+@app.get("/readyz")
+async def readyz():
+    """Kubernetes / Render readiness probe verifying zero-trust runtime modules."""
+    try:
+        sys.path.insert(0, str(BASE_DIR.parent))
+        from services.runtime import default_runtime
+        integrity_ok, _ = default_runtime.audit_ledger.verify_integrity()
+        return JSONResponse({
+            "status": "ready" if integrity_ok else "degraded",
+            "runtime_audit_chain": "verified" if integrity_ok else "broken",
+            "merkle_root": default_runtime.audit_ledger.compute_merkle_root(),
+            "landlock_supported": default_runtime.kernel_sandbox.landlock_supported,
+        })
+    except Exception as exc:
+        return JSONResponse({"status": "not_ready", "error": str(exc)}, status_code=503)
+
+
 if __name__ == "__main__":
-    uvicorn.run(app, host="127.0.0.1", port=8500, log_level="info")
+    port = int(os.environ.get("PORT", "8500"))
+    host = os.environ.get("HOST", "0.0.0.0" if os.environ.get("PORT") else "127.0.0.1")
+    uvicorn.run(app, host=host, port=port, log_level="info")

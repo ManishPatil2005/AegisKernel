@@ -18,6 +18,7 @@ from .audit_ledger import CryptographicAuditLedger, AuditRecord
 from .kernel_sandbox import KernelSandboxEngine, build_seccomp_bpf_program
 from .network_guard import NetworkDeceptionGuard, NetworkSecurityViolation
 from .runtime import AegisSecurityRuntime, TaintViolationException, default_runtime, aegis_protect, grant_lease
+from .integrations import AegisToolGuard, wrap_agent_tool
 
 __all__ = [
     "CapabilityEngine",
@@ -45,4 +46,6 @@ __all__ = [
     "default_runtime",
     "aegis_protect",
     "grant_lease",
+    "AegisToolGuard",
+    "wrap_agent_tool",
 ]

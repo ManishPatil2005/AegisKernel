@@ -26,8 +26,12 @@ COPY agency ./agency
 COPY cli ./cli
 COPY scripts ./scripts
 COPY proto ./proto
+COPY tests ./tests
 
 EXPOSE 8500
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD curl -f http://localhost:8500/healthz || exit 1
 
 USER 10001:10001
 
